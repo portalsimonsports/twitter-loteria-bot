@@ -58,7 +58,7 @@ jobs:
     timeout-minutes: 360
     concurrency:
       group: youtube-loterias-publicacao-diaria
-      cancel-in-progress: false
+      cancel-in-progress: ${{ github.event_name == 'push' }}
 
     steps:
       - uses: actions/checkout@v4
