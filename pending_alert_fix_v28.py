@@ -310,7 +310,7 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
             # Reutiliza URLs históricas somente se o vídeo pertence ao canal,
             # tem conteúdo de resultados na descrição e não é replay nem chamada.
             # Tags por concurso/formato sao a chave; nao reutilizar consolidado como individual.
-            for mark in []:
+            for mark in (markers if not consolidated and not federal_repair else []):
                 for kind, vid in re.findall(r"(Completo|Short):\s*https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]+)", mark):
                     if (kind == "Completo" and normal) or (kind == "Short" and (short or not need_short)):
                         continue
@@ -334,6 +334,54 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
                             normal = vid
                         elif kind == "Short" and need_short:
                             short = vid
+            # V48: exact historical title match prevents new uploads when old tags
+            # differ or were removed. Never reuse calls, live replays or other contests.
+            if not consolidated and not federal_repair and (not normal or not short):
+                lottery = q._display_lottery(results[0].get("loteria"))
+                contest = base.cal._contest_key(results[0].get("concurso"))
+                expected = q._normalize(f"Resultado {lottery} {contest}")
+                api = base.live.API
+                channels = base.live._request("GET", f"{api}/channels", token=token,
+                    params={"part":"contentDetails","mine":"true"})
+                for channel in channels.get("items", []):
+                    playlist = channel["contentDetails"]["relatedPlaylists"]["uploads"]
+                    page = None
+                    for _ in range(10):
+                        params = {"part":"snippet","playlistId":playlist,"maxResults":50}
+                        if page:
+                            params["pageToken"] = page
+                        response = base.live._request("GET", f"{api}/playlistItems", token=token, params=params)
+                        ids = [x.get("snippet", {}).get("resourceId", {}).get("videoId") for x in response.get("items", [])]
+                        ids = [x for x in ids if x]
+                        if ids:
+                            details = base.live._request("GET", f"{api}/videos", token=token,
+                                params={"part":"snippet,status,contentDetails,liveStreamingDetails","id":",".join(ids)})
+                            for item in details.get("items", []):
+                                sn = item.get("snippet", {})
+                                title = sn.get("title", "")
+                                desc = sn.get("description", "")
+                                # Require the exact contest token boundary, date and result data.
+                                if not re.match(r"^" + re.escape(expected) + r"(?![0-9])", q._normalize(title)):
+                                    continue
+                                if date not in title and date not in desc:
+                                    continue
+                                if item.get("liveStreamingDetails") or base.live.LIVE_MARKER in desc or "PSS_CHAMADA_" in desc:
+                                    continue
+                                if not all(q._compact_result(d) in desc for d in results):
+                                    continue
+                                if item.get("status", {}).get("uploadStatus") not in ("processed","uploaded"):
+                                    continue
+                                tags = sn.get("tags", [])
+                                is_short = "#shorts" in title.lower() or any(str(t).endswith("_SHORT") for t in tags)
+                                is_normal = any(str(t).endswith("_NORMAL") for t in tags) or ("#shorts" not in title.lower() and not is_short)
+                                if is_short and not short:
+                                    short = item["id"]
+                                elif is_normal and not normal:
+                                    normal = item["id"]
+                        page = response.get("nextPageToken")
+                        if (normal and short) or not page:
+                            break
+                q._log(f"V48 deduplicação histórica {date} {lottery} {contest}: normal={normal} short={short}")
             if not normal or (need_short and not short):
                 if package is None:
                     package = video.gerar_pacote_diario(results, output_dir="output", gerar_short=need_short)
