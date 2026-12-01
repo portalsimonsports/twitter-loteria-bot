@@ -464,32 +464,27 @@ def _process_date_decoupled(
 ) -> int:
     """Live é somente chamada; resultados usam o publicador normal e independente."""
     is_today = date == today
-    if is_today:
-        # V33: o calendário da CAIXA pode avançar para o próximo concurso logo após
-        # a apuração. Nesse intervalo, dataProximoConcurso deixa de apontar para hoje,
-        # embora dataUltimoConcurso já contenha justamente os resultados que precisam
-        # ser publicados. Unimos as duas visões para não perder concursos noturnos.
-        scheduled_targets = base.cal.targets_for_date(calendar_values, date)
-        result_targets = base._last_result_targets(calendar_values, date)
-        targets = []
-        seen = set()
-        for item in list(scheduled_targets) + list(result_targets):
-            pair = (item[0], item[2])
-            if pair in seen:
+    # V47: discover contests from both calendar and source rows; official
+    # verification below remains mandatory before any result upload.
+    targets_by_pair = {}
+    for item in base.cal.targets_for_date(calendar_values, date) + base._last_result_targets(calendar_values, date):
+        targets_by_pair[(item[0], str(item[2]))] = item
+    headers = list(values[0])
+    for line in values[1:]:
+        try:
+            data = base.queue._row_data(line, headers)
+            if str(data.get("data") or "").strip() != date:
                 continue
-            seen.add(pair)
-            targets.append(item)
-        if not scheduled_targets and result_targets:
-            base.queue._log(
-                f"{date}: calendário já avançou; recuperando {len(result_targets)} concurso(s) via dataUltimoConcurso."
-            )
-    else:
-        targets = base._last_result_targets(calendar_values, date)
+            key = base.queue._lottery_key(data.get("loteria"))
+            contest = base.cal._contest_key(data.get("concurso"))
+            if not key or key == "loteca" or not contest or not base.caixa_fallback._slug(key, str(data.get("loteria") or "")):
+                continue
+            targets_by_pair.setdefault((key, contest), (key, base.queue._display_lottery(data.get("loteria")), contest))
+        except Exception:
+            continue
+    targets = list(targets_by_pair.values())
     if not targets:
-        if not is_today and not config.dry_run:
-            base._mark_orphan_alert_ignored(api_spreadsheet, date, config.timezone)
-        else:
-            base.queue._log(f"{date}: sem concursos previstos para chamada/publicação.")
+        base.queue._log(f"V47 {date}: calendário e fonte sem concursos identificados; sem encerrar pendência.")
         return 0
 
     prize_highlight = base.cal.largest_prize_for_date(calendar_values, date, targets) if is_today else {}
@@ -538,7 +533,7 @@ def _process_date_decoupled(
         try:
             active_live, completed_live = _existing_live_state(date, cofre_get, cofre_cache)
             now = base.queue._now_in_timezone(config.timezone)
-            if not active_live and not completed_live and now.hour < _scheduled_hour():
+            if not active_live and not completed_live:
                 live_urls = base.live.ensure_daily_lives(
                     date,
                     targets,
@@ -644,35 +639,22 @@ def processar_resumo_por_calendario_api_v28() -> int:
     today = base.cal._today(config.timezone)
     pending = _pending_dates_recent_only(api_spreadsheet, today)
     yesterday = (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y")
-    previous_dates = sorted({d for d in pending if d != today} | {yesterday}, key=base._date_obj)
+    recovery_dates = {(base._date_obj(today) - timedelta(days=n)).strftime("%d/%m/%Y") for n in range(1, 8)}
+    previous_dates = sorted({d for d in pending if d != today} | recovery_dates, key=base._date_obj, reverse=True)
 
     published = 0
-    for date in previous_dates:
-        current_values = worksheet.get_all_values()
-        published += _process_date_decoupled(
-            date,
-            today=today,
-            config=config,
-            worksheet=worksheet,
-            values=current_values,
-            api_spreadsheet=api_spreadsheet,
-            calendar_values=calendar_values,
-            history_values=history_values,
-            cofre_get=cofre_get,
-            cofre_cache=cofre_cache,
-        )
-
-    current_values = worksheet.get_all_values()
-    published += _process_date_decoupled(
-        today,
-        today=today,
-        config=config,
-        worksheet=worksheet,
-        values=current_values,
-        api_spreadsheet=api_spreadsheet,
-        calendar_values=calendar_values,
-        history_values=history_values,
-        cofre_get=cofre_get,
-        cofre_cache=cofre_cache,
-    )
+    errors = []
+    for date in [today] + previous_dates:
+        try:
+            published += _process_date_decoupled(
+                date, today=today, config=config, worksheet=worksheet,
+                values=worksheet.get_all_values(), api_spreadsheet=api_spreadsheet,
+                calendar_values=calendar_values, history_values=history_values,
+                cofre_get=cofre_get, cofre_cache=cofre_cache,
+            )
+        except Exception as exc:
+            errors.append(date)
+            base.queue._log(f"V47 falha em {date}: {type(exc).__name__}: {exc}")
+    if errors:
+        raise RuntimeError("V47 datas com falha: " + ", ".join(errors))
     return published
