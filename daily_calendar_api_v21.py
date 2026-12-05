@@ -93,6 +93,51 @@ def targets_for_date(calendar_values: List[List[str]], date: str) -> List[Tuple[
     return targets
 
 
+def recovery_day_confirmed(calendar_values, today, values=(), history_values=None):
+    """V52: somente calendário completo e atualizado pode autorizar recuperação."""
+    if not calendar_values:
+        return False
+    headers = calendar_values[0]
+    cols = [_header_index(headers, name) for name in (
+        "loteria", "dataUltimoConcurso", "dataProximoConcurso", "atualizadoEm")]
+    if None in cols:
+        return False
+    def parse(value):
+        try:
+            return datetime.strptime(value[:10], "%d/%m/%Y").date()
+        except (ValueError, TypeError):
+            return None
+    day = parse(today)
+    if day is None:
+        return False
+    required = {queue._lottery_key(name) for name in (
+        "Quina", "Lotofácil", "Dupla Sena", "Loteria Federal", "Dia de Sorte",
+        "Super Sete", "Loteca", "+Milionária", "Lotomania", "Mega-Sena", "Timemania")}
+    certified = set()
+    for row in calendar_values[1:]:
+        name, last, nxt, updated = [_cell(row, i) for i in cols]
+        key = queue._lottery_key(name)
+        if key not in required:
+            continue
+        last_date, next_date, stamp = parse(last), parse(nxt), parse(updated)
+        if last_date is None or next_date is None or stamp != day or not last_date < day < next_date:
+            return False
+        certified.add(key)
+    if certified != required:
+        return False
+    if any(key[2] == today for key in (history_values or {})):
+        return False
+    if values:
+        for row in values[1:]:
+            try:
+                data = queue._row_data(row, values[0])
+            except Exception:
+                continue
+            if parse(str(data.get("data") or "")) == day and queue._lottery_key(data.get("loteria")) in required:
+                return False
+    return True
+
+
 def largest_prize_for_date(calendar_values: List[List[str]], date: str, targets: Sequence[Tuple[str, str, str]]) -> Dict[str, str]:
     if not calendar_values or not targets:
         return {}
