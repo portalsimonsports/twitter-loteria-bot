@@ -279,7 +279,7 @@ def _repair_recent_descriptions(cofre_get, cofre_cache):
             base.queue._log(f"V46 revisão indisponível: {type(exc).__name__}")
 
 
-def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofre_cache, config, *, consolidated=False):
+def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofre_cache, config, *, consolidated=False, recovery=False):
     """V39: vídeo normal e Short têm identificadores independentes da transmissão."""
     q = base.queue
     if getattr(_publish_regular_results, 'upload_limited', False):
@@ -305,7 +305,7 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
         prefix = "PSS_RESULTADO_V44_CONSOLIDADO_" + date.replace("/", "") + "_" + signature
     package = None
     done = []
-    need_short = not consolidated
+    need_short = not consolidated or recovery
     for account, token, privacy in _credentials(cofre_get, cofre_cache):
         try:
             normal = _find_call(token, prefix + "_NORMAL")
@@ -394,7 +394,7 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
                     meta = q._metadata(results, "completo" if kind == "NORMAL" else "short")
                     from youtube_description_link_fix_v32 import _fix_description
                     if consolidated:
-                        meta["title"] = f"Resultados de Todas as Loterias Caixa | {date}"
+                        meta["title"] = (f"Resultados das Loterias Caixa — {date}" + (" #Shorts" if kind == "SHORT" else "")) if recovery else f"Resultados de Todas as Loterias Caixa | {date}"
                     else:
                         lottery = q._display_lottery(results[0].get("loteria"))
                         contest = base.cal._contest_key(results[0].get("concurso"))
@@ -444,7 +444,12 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
     normal, short = done[0]
     mark = f"Publicado YOUTUBE DIÁRIO V19 V39 | Completo: {base.build_watch_url(normal)}"
     mark += f" | Short: {base.build_watch_url(short)}" if short else " | Short: não necessário"
-    if not consolidated:
+    if recovery:
+        mark = mark.replace("V39", "V52 CONSOLIDADO ATRASADOS")
+        # Uma única atualização dos marcadores, depois dos dois formatos confirmados.
+        from gspread.utils import rowcol_to_a1
+        worksheet.batch_update([{"range": rowcol_to_a1(n, daily_index + 1), "values": [[mark]]} for n, _ in rows])
+    elif not consolidated:
         q._mark_rows(worksheet, [n for n, _ in rows], daily_index, mark)
     q._log(f"V44 {'CONSOLIDADO' if consolidated else 'INDIVIDUAL'} {date}: {base.build_watch_url(normal)}")
     return 1
@@ -494,6 +499,28 @@ def _validated_result(payload, slug, display, contest, date, source):
         rank = 1 if slug == "supersete" else 2
     else:
         return None
+    if slug == "loteca":
+        if rank != 0:
+            return None
+        games = payload.get("listaResultadoEquipeEsportiva") or []
+        if len(games) != 14:
+            return None
+        try:
+            ordered = sorted(games, key=lambda g: int(g["nuSequencial"]))
+            if [int(g["nuSequencial"]) for g in ordered] != list(range(1, 15)):
+                return None
+            parts = []
+            for g in ordered:
+                if str(g["nuConcurso"]) != str(contest) or not g["nomeEquipeUm"] or not g["nomeEquipeDois"]:
+                    return None
+                home, away = g["nuGolEquipeUm"], g["nuGolEquipeDois"]
+                if type(home) is not int or type(away) is not int or min(home, away) < 0:
+                    return None
+                parts.append(f"{home} {g['nomeEquipeUm']} X {g['nomeEquipeDois']} {away}")
+            numbers = " | ".join(parts)
+        except (KeyError, TypeError, ValueError):
+            return None
+        return {"loteria":"Loteca","concurso":str(contest),"data":date,"numeros":numbers,"fonte":source,"rank":rank}
     counts = {"quina":5,"lotofacil":15,"diadesorte":7,"megasena":6,"timemania":7,"duplasena":6,"supersete":7,"lotomania":20,"maismilionaria":6,"federal":5}
     nums = payload.get("listaDezenas") or []
     max_digits = 6 if slug == "federal" else 2
@@ -530,7 +557,7 @@ def _history_snapshot(api_spreadsheet, dates):
     f = base.caixa_fallback
     wanted = set(dates)
     tabs = {ws.title for ws in api_spreadsheet.worksheets()}
-    names = {slug: f"API_HIST_{slug.upper()}_RESUMO" for slug in set(f.SLUGS.values())
+    names = {slug: f"API_HIST_{slug.upper()}_RESUMO" for slug in (set(f.SLUGS.values()) | {"loteca"})
              if f"API_HIST_{slug.upper()}_RESUMO" in tabs}
     if not names:
         return {}
@@ -596,7 +623,7 @@ def _latest_caixa_snapshot(today, dates):
 def _fetch_exact_caixa(key, display, contest, date):
     import requests
     f = base.caixa_fallback
-    slug = f._slug(key, display)
+    slug = "loteca" if key == "loteca" else f._slug(key, display)
     if not slug:
         return None
     proxy = os.getenv("YOUTUBE_CAIXA_PROXY_URL", "https://caixa-loterias-proxy.portalsimonsports.workers.dev/api").rstrip("/")
@@ -645,7 +672,7 @@ def _fetch_lotogestao(slug, contest=None, expected_date=None):
 
 
 def _history_result(snapshot, key, display, contest, date):
-    slug = base.caixa_fallback._slug(key, display)
+    slug = "loteca" if key == "loteca" else base.caixa_fallback._slug(key, display)
     result = snapshot.get((slug, str(contest), date))
     return dict(result, loteria=display) if result else None
 
@@ -665,6 +692,8 @@ def _process_date_decoupled(
 ) -> int:
     """Live é somente chamada; resultados usam o publicador normal e independente."""
     is_today = date == today
+    if not is_today and not base.cal.recovery_day_confirmed(calendar_values, today, values, history_values):
+        return 0
     # V47: discover contests from both calendar and source rows; official
     # verification below remains mandatory before any result upload.
     targets_by_pair = {}
@@ -678,16 +707,18 @@ def _process_date_decoupled(
                 continue
             key = base.queue._lottery_key(data.get("loteria"))
             contest = base.cal._contest_key(data.get("concurso"))
-            if not key or key == "loteca" or not contest or not base.caixa_fallback._slug(key, str(data.get("loteria") or "")):
+            if not key or not contest or (key == "loteca" and is_today) or (key != "loteca" and not base.caixa_fallback._slug(key, str(data.get("loteria") or ""))):
                 continue
             targets_by_pair.setdefault((key, contest), (key, base.queue._display_lottery(data.get("loteria")), contest))
         except Exception:
             continue
     for (slug, contest, result_date), result in list(history_values.items()):
         if result_date == date:
-            display = _DISPLAY_BY_SLUG[slug]
+            if slug == "loteca" and is_today:
+                continue
+            display = "Loteca" if slug == "loteca" else _DISPLAY_BY_SLUG[slug]
             key = base.queue._lottery_key(display)
-            if base.caixa_fallback._slug(key, display) == slug:
+            if slug == "loteca" or base.caixa_fallback._slug(key, display) == slug:
                 targets_by_pair.setdefault((key, contest), (key, display, contest))
     targets = list(targets_by_pair.values())
     if not targets:
@@ -706,7 +737,7 @@ def _process_date_decoupled(
     existing = {(base.queue._lottery_key(d.get("loteria")), base.cal._contest_key(d.get("concurso"))): n for n,d in rows}
     from concurrent.futures import ThreadPoolExecutor
     needs_caixa = [(key, display, str(contest), date) for key, display, contest in targets
-        if not config.dry_run and (is_today or date == (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y"))
+        if not config.dry_run
         and (not _history_result(history_values, key, display, str(contest), date)
              or _history_result(history_values, key, display, str(contest), date)["rank"] != 0)]
     if needs_caixa:
@@ -714,12 +745,12 @@ def _process_date_decoupled(
             for request, official in zip(needs_caixa, pool.map(lambda t: _fetch_exact_caixa(*t), needs_caixa)):
                 if official:
                     key, display, contest, result_date = request
-                    history_values[(f._slug(key, display), contest, result_date)] = official
+                    history_values[("loteca" if key == "loteca" else f._slug(key, display), contest, result_date)] = official
     needs_lotogestao = []
     for key, display, contest in targets:
         slug = f._slug(key, display)
         current = _history_result(history_values, key, display, str(contest), date)
-        if not config.dry_run and (is_today or date == (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y")) and slug and (current is None or current["rank"] > 1):
+        if not config.dry_run and slug and (current is None or current["rank"] > 1):
             # Super Sete: NúmeroMania precede LotoGestão, conforme regra aprovada.
             needs_lotogestao.append((slug, str(contest), date))
     if needs_lotogestao:
@@ -821,6 +852,27 @@ def _process_date_decoupled(
             base._upsert_alert_status(api_spreadsheet, date, "", "PENDENTE_RESULTADOS_V45", config.timezone)
         return 0
     complete = len(verified) == len(targets) and not missing_rows
+    if not is_today:
+        if not complete:
+            base.queue._log(f"V52 {date}: recuperação aguarda todos os resultados validados.")
+            return 0
+        from video_queue import _find_col
+        loteca_index = _find_col(headers, [config.publicado_col])
+        def already_published(n, d):
+            row = values[n-1]
+            if base.queue._is_daily_final_marker(row[daily_index] if daily_index < len(row) else ""):
+                return True
+            return (base.queue._lottery_key(d.get("loteria")) == "loteca"
+                    and loteca_index is not None and loteca_index < len(row)
+                    and str(row[loteca_index]).strip().lower().startswith("publicado"))
+        pending_rows = [(n, d) for n, d in verified if not already_published(n, d)]
+        if not pending_rows:
+            return 0
+        result = _publish_regular_results(date, pending_rows, worksheet, daily_index, cofre_get, cofre_cache, config,
+                                          consolidated=True, recovery=True)
+        if result:
+            base._upsert_alert_status(api_spreadsheet, date, "", "FINALIZADO | V52 CONSOLIDADO NORMAL E SHORT", config.timezone)
+        return result
     # V44: cada concurso recebe normal + Short, independentemente dos demais.
     result = 0
     for row in verified:
@@ -864,13 +916,34 @@ def processar_resumo_por_calendario_api_v28() -> int:
     # O histórico é lido em lote após definir as datas de recuperação.
 
     today = base.cal._today(config.timezone)
-    pending = _pending_dates_recent_only(api_spreadsheet, today)
+    pending = _original_pending_dates(api_spreadsheet, today)
     yesterday = (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y")
     recovery_days = max(1, min(7, int(os.getenv('YOUTUBE_RECOVERY_DAYS', '7'))))
     recovery_dates = {(base._date_obj(today) - timedelta(days=n)).strftime("%d/%m/%Y") for n in range(1, recovery_days+1)}
-    previous_dates = sorted({d for d in pending if d in recovery_dates} | recovery_dates, key=base._date_obj, reverse=True)
+    from video_queue import _find_col, _truthy_queue
+    queue_index = _find_col(values[0], [config.enfileirado_col])
+    loteca_index = _find_col(values[0], [config.publicado_col])
+    daily_index = _find_col(values[0], [os.getenv("PUBLICADO_YT_DIARIO_COL", base.queue.DAILY_COLUMN_DEFAULT)])
+    if queue_index is not None:
+        for row in values[1:]:
+            if queue_index >= len(row) or not _truthy_queue(row[queue_index]):
+                continue
+            if loteca_index is not None and loteca_index < len(row) and str(row[loteca_index]).strip():
+                continue
+            if daily_index is not None and daily_index < len(row) and base.queue._is_daily_final_marker(row[daily_index]):
+                continue
+            try:
+                data = base.queue._row_data(row, values[0])
+                if base.queue._lottery_key(data.get("loteria")) == "loteca":
+                    pending.append(str(data.get("data") or ""))
+            except Exception:
+                pass
+    previous_dates = sorted({d for d in pending if base._date_obj(d) and base._date_obj(d) < base._date_obj(today)} | recovery_dates, key=base._date_obj, reverse=True)
+    allow_recovery = base.cal.recovery_day_confirmed(calendar_values, today, values)
+    dates = [today] + (previous_dates if allow_recovery else [])
+    if not allow_recovery:
+        base.queue._log("V52: prioridade exclusiva ao dia atual; calendário não confirma dia livre.")
 
-    dates = [today] + previous_dates
     try:
         history_values = _history_snapshot(api_spreadsheet, dates)
     except Exception as exc:
@@ -894,6 +967,8 @@ def processar_resumo_por_calendario_api_v28() -> int:
     published = 0
     errors = []
     for date in dates:
+        if date != today and getattr(_publish_regular_results, "upload_limited", False):
+            break
         try:
             published += _process_date_decoupled(
                 date, today=today, config=config, worksheet=worksheet,
