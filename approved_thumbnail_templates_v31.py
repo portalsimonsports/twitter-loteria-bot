@@ -198,16 +198,8 @@ def _render_horizontal(results: Sequence[Dict[str, Any]], size: Tuple[int, int])
 
 
 def _approved_intro(results: Sequence[Dict[str, Any]], size: Tuple[int, int]) -> Image.Image:
-    if size[1] > size[0]:
-        if not results:
-            raise RuntimeError("Capa vertical sem resultados")
-        native = _portrait_frame(_primary(results), show_result=False)
-        from PIL import ImageOps
-        return ImageOps.pad(native, size, method=Image.Resampling.LANCZOS, color=(1, 5, 17))
-    approved = _render_horizontal(results, size)
-    if approved is not None:
-        return approved
-    raise RuntimeError("Não foi possível gerar capa: resultados ausentes")
+    from approved_result_cards_v53 import cover
+    return cover(results, size)
 
 
 def _portrait_frame(data: Dict[str, Any], *, show_result: bool = True) -> Image.Image:
@@ -289,7 +281,8 @@ def _portrait_frame(data: Dict[str, Any], *, show_result: bool = True) -> Image.
 
 
 def _approved_short(data: Dict[str, Any]) -> Image.Image:
-    return _portrait_frame(data)
+    from approved_result_cards_v53 import result_card
+    return result_card(data, (1080, 1920))
 
 
 def _safe_filename_date(value: str) -> str:
@@ -313,7 +306,8 @@ def gerar_capa_diaria(data: str, loterias: List[Dict[str, str]], *, video_id: st
         row = dict(item)
         row.setdefault("data", data)
         normalized.append(row)
-    approved = _render_horizontal(normalized, (1280, 720))
+    from approved_result_cards_v53 import cover
+    approved = cover(normalized, (1280, 720))
     if approved is None:
         raise RuntimeError("Vídeo sem modalidades para capa")
     yt.OUT_DIR.mkdir(parents=True, exist_ok=True)
