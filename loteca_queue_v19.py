@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import time
 import traceback
+from datetime import datetime
 from typing import Any, Dict, List, Sequence, Tuple
 
 from post_video import publicar_video_em_multicanais
@@ -67,10 +68,16 @@ def processar_loteca_individual() -> int:
         _log("Nenhuma Loteca pendente para publicação individual.")
         return 0
 
-    ordered = sorted(
-        grouped.values(),
-        key=lambda group: min(item[0] for item in group),
-    )
+    def priority(group):
+        data = group[-1][2]
+        try:
+            date = datetime.strptime(str(data.get("data") or "").strip(), "%d/%m/%Y")
+        except ValueError:
+            date = datetime.min
+        return date, int(re.sub(r"\D+", "", str(data.get("concurso") or "")) or "0")
+
+    # V50: um concurso antigo pendente não pode impedir o atual.
+    ordered = sorted(grouped.values(), key=priority, reverse=True)
     successes = 0
 
     for duplicate_group in ordered[: max(1, cfg.max_videos)]:
