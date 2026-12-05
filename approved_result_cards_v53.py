@@ -79,7 +79,7 @@ def result_card(data, size=(1280,720)):
         bounds=(605,35,1250,685)
     x1,y1,x2,y2=bounds; cx=(x1+x2)//2
     panel(draw,bounds,color)
-    raw=data.get("numeros") or data.get("resultado") or data.get("descricao") or ""
+    raw=data.get("numeros") or data.get("resultado") or data.get("descricao") or data.get("Descrição") or ""
     parsed=parse_lottery_result(str(name),raw)
     def grid(nums, top, bottom, columns):
         if not nums:return
@@ -151,7 +151,7 @@ def cover(results,size):
     # Consolidado: não apresenta uma modalidade como se fosse o conjunto inteiro.
     W,H=size; img=Image.new("RGB",size,(7,19,35));d=ImageDraw.Draw(img)
     label(d,(W//2,int(H*.10)),"RESULTADOS CONSOLIDADOS",W*.94,int(H*.065),GOLD)
-    label(d,(W//2,int(H*.19)),results[0].get("data",""),W*.85,int(H*.055))
+    label(d,(W//2,int(H*.19))," • ".join(dict.fromkeys(str(r.get("data","")) for r in results)),W*.85,int(H*.055))
     cols=2 if H>W else 3; rows=(len(results)+cols-1)//cols
     cw=W/cols; ch=H*.70/rows
     for i,r in enumerate(results):
