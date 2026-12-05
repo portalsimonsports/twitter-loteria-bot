@@ -47,6 +47,8 @@ def processar_loteca_individual() -> int:
     queue_index = _ensure_column(worksheet, headers, cfg.enfileirado_col)
     published_index = _ensure_column(worksheet, headers, cfg.publicado_col)
 
+    from daily_calendar_api_v21 import _today
+    today = _today(cfg.timezone)
     grouped: Dict[Tuple[str, str, str], List[Tuple[int, Sequence[str], Dict[str, Any]]]] = {}
     for sheet_row, row in enumerate(values[1:], start=2):
         queue_value = row[queue_index] if queue_index < len(row) else ""
@@ -62,6 +64,9 @@ def processar_loteca_individual() -> int:
         if not _is_loteca(data.get("loteria")):
             continue
 
+        if str(data.get("data") or "").strip() != today:
+            _log(f"V52 Loteca {data.get('concurso')}: atrasada; não publicar individualmente.")
+            continue
         grouped.setdefault(_candidate_key(data), []).append((sheet_row, row, data))
 
     if not grouped:
