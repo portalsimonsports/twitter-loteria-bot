@@ -282,6 +282,9 @@ def _repair_recent_descriptions(cofre_get, cofre_cache):
 def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofre_cache, config, *, consolidated=False):
     """V39: vídeo normal e Short têm identificadores independentes da transmissão."""
     q = base.queue
+    if getattr(_publish_regular_results, 'upload_limited', False):
+        q._log('V50: limite de upload do YouTube; pendências preservadas para próxima execução.')
+        return 0
     results = [data for _, data in rows]
     if config.dry_run:
         q._log(f"PREVISÃO V39: vídeo normal de resultados {date}, sem upload.")
@@ -396,7 +399,8 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
                         lottery = q._display_lottery(results[0].get("loteria"))
                         contest = base.cal._contest_key(results[0].get("concurso"))
                         meta["title"] = f"Resultado {lottery} {contest} | {date}" + (" #Shorts" if kind == "SHORT" else "")
-                    desc = _fix_description(meta["description"])
+                    sources = sorted({str(d.get("fonte","")) for d in results if d.get("fonte")})
+                    desc = _fix_description(meta["description"] + ("\n\nFontes dos resultados:\n" + "\n".join(sources) if sources else ""))
                     vid = base.live.upload_video(access_token=token,
                         video_path=package["completo" if kind == "NORMAL" else "short"],
                         title=meta["title"], description=desc, tags=[prefix + "_" + kind, *meta["tags"]],
@@ -417,10 +421,23 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
                             _clean_public_video(token, vid, marker)
                         except Exception as exc:
                             q._log(f"[{account}] V40 limpeza pendente: {type(exc).__name__}")
+                ids = [vid for vid in (normal, short) if vid]
+                checked = base.live._request("GET", f"{base.live.API}/videos", token=token,
+                    params={"part":"status,snippet","id":",".join(ids)})
+                confirmed = {v["id"] for v in checked.get("items", [])
+                    if v.get("status", {}).get("uploadStatus") == "processed"
+                    and v.get("status", {}).get("privacyStatus") == privacy
+                    and RESULTS_URL in v.get("snippet", {}).get("description", "").splitlines()}
+                if not set(ids).issubset(confirmed):
+                    q._log(f"V50 processamento ou descrição pendente: {ids}; sem marcar como publicado.")
+                    continue
                 done.append((normal, short))
                 q._log(f"[{account}] V39 normal={base.build_watch_url(normal)} short={base.build_watch_url(short) if short else 'não necessário'}")
         except Exception as exc:
             q._log(f"[{account}] V39 publicação independente pendente: {type(exc).__name__}: {exc}")
+            if 'uploadLimitExceeded' in str(exc) or 'quotaExceeded' in str(exc):
+                _publish_regular_results.upload_limited = True
+                return 0
     accounts = base.listar_contas_youtube(cofre_cache)
     if not done or len(done) != len(accounts):
         return 0
@@ -439,7 +456,6 @@ def _all_result_rows(values, headers, date, targets):
     for n, row in enumerate(values[1:], start=2):
         try:
             data = base.queue._row_data(row, headers)
-            base.queue._validate_video_data(data)
         except Exception:
             continue
         pair = (base.queue._lottery_key(data.get("loteria")), base.cal._contest_key(data.get("concurso")))
@@ -450,51 +466,188 @@ def _all_result_rows(values, headers, date, targets):
 
 
 
-def _history_result(api_spreadsheet, history_values, key, display, contest, date):
-    """V45: use the actual official JSON stored in history, never just the counter."""
-    import json
+# V50: fontes já autorizadas; não confundir resultado incompleto com confirmado.
+_DISPLAY_BY_SLUG = {"quina":"Quina","lotofacil":"Lotofácil","diadesorte":"Dia de Sorte",
+    "megasena":"Mega-Sena","timemania":"Timemania","duplasena":"Dupla Sena",
+    "supersete":"Super Sete","lotomania":"Lotomania","maismilionaria":"+Milionária",
+    "federal":"Loteria Federal"}
+
+
+def _validated_result(payload, slug, display, contest, date, source):
     import re
+    from urllib.parse import urlparse
+    f = base.caixa_fallback
+    if not isinstance(payload, dict) or str(payload.get("numero")) != str(contest) or payload.get("dataApuracao") != date:
+        return None
+    host = (urlparse(source).hostname or "").lower()
+    if host == "servicebus2.caixa.gov.br":
+        if source != f"{f.BASE_URL}/{slug}/{contest}" or payload.get("resultadoProvisorio"):
+            return None
+        rank = 0
+    elif host == "caixa-loterias-proxy.portalsimonsports.workers.dev":
+        if payload.get("resultadoProvisorio") or payload.get("fonteAlternativa"):
+            return None
+        rank = 0
+    elif host in ("lotogestao.com.br", "www.lotogestao.com.br"):
+        rank = 2 if slug == "supersete" else 1
+    elif host in ("numeromania.com.br", "www.numeromania.com.br"):
+        rank = 1 if slug == "supersete" else 2
+    else:
+        return None
+    counts = {"quina":5,"lotofacil":15,"diadesorte":7,"megasena":6,"timemania":7,"duplasena":6,"supersete":7,"lotomania":20,"maismilionaria":6,"federal":5}
+    nums = payload.get("listaDezenas") or []
+    max_digits = 6 if slug == "federal" else 2
+    if slug not in counts or len(nums) != counts[slug] or not all(re.fullmatch(r"\d{1," + str(max_digits) + r"}", str(n)) for n in nums):
+        return None
+    limits = {"quina":(1,80),"lotofacil":(1,25),"diadesorte":(1,31),"megasena":(1,60),
+        "timemania":(1,80),"duplasena":(1,50),"supersete":(0,9),"lotomania":(0,99),"maismilionaria":(1,50)}
+    if slug in limits:
+        lo, hi = limits[slug]
+        digits = [int(n) for n in nums]
+        if any(n < lo or n > hi for n in digits) or (slug != "supersete" and len(set(digits)) != len(digits)):
+            return None
+    if slug == "duplasena":
+        second = payload.get("listaDezenasSegundoSorteio") or []
+        if len(second) != 6 or not all(re.fullmatch(r"\d{1,2}", str(n)) and 1 <= int(n) <= 50 for n in second) or len(set(map(int, second))) != 6:
+            return None
+    if slug in ("diadesorte", "timemania") and not str(payload.get("nomeTimeCoracaoMesSorte") or "").strip("\x00 "):
+        return None
+    if slug == "maismilionaria":
+        trevos = payload.get("trevosSorteados") or payload.get("listaTrevos") or []
+        if len(trevos) != 2 or not all(re.fullmatch(r"\d{1,2}", str(n)) and 1 <= int(n) <= 6 for n in trevos) or len(set(map(int, trevos))) != 2:
+            return None
+    numbers = f._extract_numbers(payload, slug)
+    if slug == "federal":
+        numbers = " | ".join(str(n).zfill(5) for n in nums)
+    if not numbers:
+        return None
+    return {"loteria":display,"concurso":str(contest),"data":date,"numeros":numbers,"fonte":source,"rank":rank}
+
+
+def _history_snapshot(api_spreadsheet, dates):
+    """Duas leituras em lote, em vez de 4 leituras por concurso."""
+    import json
+    f = base.caixa_fallback
+    wanted = set(dates)
+    tabs = {ws.title for ws in api_spreadsheet.worksheets()}
+    names = {slug: f"API_HIST_{slug.upper()}_RESUMO" for slug in set(f.SLUGS.values())
+             if f"API_HIST_{slug.upper()}_RESUMO" in tabs}
+    if not names:
+        return {}
+    indexes = api_spreadsheet.values_batch_get([f"'{tab}'!A:B" for tab in names.values()])
+    ranges, keys = [], []
+    for slug, block in zip(names, indexes.get("valueRanges", [])):
+        for rownum, row in enumerate(block.get("values", [])[1:], 2):
+            if len(row) >= 2 and str(row[1]).strip() in wanted:
+                ranges.append(f"'{names[slug]}'!A{rownum}:AZ{rownum}")
+                keys.append((slug, str(row[0]).strip(), str(row[1]).strip()))
+    if not ranges:
+        return {}
+    headers = api_spreadsheet.values_batch_get([f"'{tab}'!A1:AZ1" for tab in names.values()])
+    headers_by_slug = {slug: block.get("values", [[]])[0] for slug, block in zip(names, headers.get("valueRanges", []))}
+    snapshot = {}
+    # Limit URL length and keep API calls bounded.
+    for offset in range(0, len(ranges), 30):
+        data = api_spreadsheet.values_batch_get(ranges[offset:offset+30])
+        for (slug, contest, date), block in zip(keys[offset:offset+30], data.get("valueRanges", [])):
+            try:
+                record = dict(zip(headers_by_slug[slug], block.get("values", [[]])[0]))
+                payload = json.loads(record["json_extra"])
+                result = _validated_result(payload, slug, slug, contest, date, record["url_fonte"])
+                if result:
+                    old = snapshot.get((slug, contest, date))
+                    if old is None or result["rank"] < old["rank"]:
+                        snapshot[(slug, contest, date)] = result
+            except (ValueError, KeyError, TypeError, IndexError):
+                continue
+    return snapshot
+
+
+def _latest_caixa_snapshot(today, dates):
+    """Consulta direta ao proxy CAIXA, independentemente do calendário desatualizado."""
+    import requests
+    from concurrent.futures import ThreadPoolExecutor
+    f = base.caixa_fallback
+    proxy = os.getenv("YOUTUBE_CAIXA_PROXY_URL", "https://caixa-loterias-proxy.portalsimonsports.workers.dev/api").rstrip("/")
+    def fetch(slug):
+        for root in (f.BASE_URL, proxy):
+            try:
+                response = requests.get(f"{root}/{slug}", headers={"Accept":"application/json","User-Agent":"Mozilla/5.0"}, timeout=(4, 8))
+                response.raise_for_status()
+                payload = response.json()
+                if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+                    payload = payload["data"]
+                contest = str(payload.get("numero") or "")
+                date = str(payload.get("dataApuracao") or "")
+                if date not in dates or not contest.isdigit():
+                    continue
+                result = _validated_result(payload, slug, slug, contest, date, f"{root}/{slug}/{contest}")
+                if result and date == today:
+                    return result
+                if result:
+                    previous = result
+            except Exception as exc:
+                base.queue._log(f"V50 {slug} {root}: {type(exc).__name__}")
+        return locals().get("previous")
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        return [result for result in pool.map(fetch, sorted(set(f.SLUGS.values()))) if result]
+
+
+def _fetch_exact_caixa(key, display, contest, date):
+    import requests
     f = base.caixa_fallback
     slug = f._slug(key, display)
     if not slug:
         return None
-    # A provisional source must not be treated as official.
-    for line in history_values[1:]:
-        record = dict(zip(history_values[0], line))
-        if record.get("loteria") == slug and str(record.get("status", "")).upper().startswith("PROVIS") and str(record.get("ultimoImportado")) == str(contest):
-            return None
-    try:
-        ws = api_spreadsheet.worksheet(f"API_HIST_{slug.upper()}_RESUMO")
-        headers = ws.row_values(1)
-        ci, ji, ui = (headers.index(name) for name in ("concurso", "json_extra", "url_fonte"))
-        from gspread.utils import rowcol_to_a1
-        # Exact contest lookup; only read a single matching row, no full JSON history.
-        cell = ws.find(re.compile(r"^" + re.escape(str(contest)) + r"$"), in_column=ci + 1)
-        if cell is None:
-            return None
-        line = ws.row_values(cell.row)
-        if line[ui].strip() != f"{f.BASE_URL}/{slug}/{contest}":
-            return None
-        payload = json.loads(line[ji])
-        if str(payload.get("numero")) != str(contest) or payload.get("dataApuracao") != date:
-            return None
-        counts = {"quina":5,"lotofacil":15,"diadesorte":7,"megasena":6,"timemania":7,"duplasena":6,"supersete":7,"lotomania":20,"maismilionaria":6}
-        nums = payload.get("listaDezenas") or []
-        if slug not in counts or len(nums) != counts[slug] or not all(re.fullmatch(r"\d{1,2}", str(n)) for n in nums):
-            return None
-        if slug == "duplasena" and len(payload.get("listaDezenasSegundoSorteio") or []) != 6:
-            return None
-        if slug in ("diadesorte", "timemania") and not str(payload.get("nomeTimeCoracaoMesSorte") or "").strip("\\x00 "):
-            return None
-        if slug == "maismilionaria" and len(payload.get("trevosSorteados") or payload.get("listaTrevos") or []) != 2:
-            return None
-        numbers = f._extract_numbers(payload, slug)
-        if numbers:
-            base.queue._log(f"V45 HISTORICO_CAIXA confirmado: {display} {contest} {date}")
-            return {"loteria":display,"concurso":str(contest),"data":date,"numeros":numbers,"fonte":line[ui]}
-    except Exception as exc:
-        base.queue._log(f"V45 histórico indisponível {display} {contest}: {type(exc).__name__}")
+    proxy = os.getenv("YOUTUBE_CAIXA_PROXY_URL", "https://caixa-loterias-proxy.portalsimonsports.workers.dev/api").rstrip("/")
+    for root in (f.BASE_URL, proxy):
+        url = f"{root}/{slug}/{contest}"
+        try:
+            response = requests.get(url, headers={"Accept":"application/json","User-Agent":"Mozilla/5.0"}, timeout=(4, 8))
+            response.raise_for_status()
+            payload = response.json()
+            if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+                payload = payload["data"]
+            result = _validated_result(payload, slug, display, contest, date, url)
+            if result:
+                return result
+        except Exception as exc:
+            base.queue._log(f"V50 CAIXA {display} {contest}: {type(exc).__name__}")
     return None
+
+
+def _fetch_lotogestao(slug, contest=None, expected_date=None):
+    import requests
+    from datetime import date as date_type
+    slug_url = {"megasena":"mega-sena","duplasena":"dupla-sena","diadesorte":"dia-de-sorte",
+                "supersete":"super-sete","maismilionaria":"mais-milionaria"}.get(slug, slug)
+    url = f"https://lotogestao.com.br/v1/{slug_url}/" + (f"concurso/{contest}" if contest else "ultimo")
+    try:
+        response = requests.get(url, timeout=(4,8))
+        response.raise_for_status()
+        data = response.json()
+        if data.get("status") != "published" or "caixa" not in str(data.get("source","")).lower():
+            return None
+        number = str(data["number"])
+        date = date_type.fromisoformat(data["draw_date"]).strftime("%d/%m/%Y")
+        if (contest and number != str(contest)) or (expected_date and date != expected_date):
+            return None
+        groups = {}
+        for item in data["numbers"]:
+            groups.setdefault(int(item["draw_index"]), []).append((int(item["position"]), str(item["value_text"])))
+        nums = lambda ix: [n for _, n in sorted(groups.get(ix, []))]
+        payload = {"numero":number,"dataApuracao":date,"listaDezenas":nums(1),"listaDezenasSegundoSorteio":nums(2)}
+        # Modalidades com extra obrigatório só passam se o formato também puder ser validado.
+        return _validated_result(payload, slug, _DISPLAY_BY_SLUG[slug], number, date, url)
+    except Exception as exc:
+        base.queue._log(f"V50 LotoGestão {slug}: {type(exc).__name__}")
+        return None
+
+
+def _history_result(snapshot, key, display, contest, date):
+    slug = base.caixa_fallback._slug(key, display)
+    result = snapshot.get((slug, str(contest), date))
+    return dict(result, loteria=display) if result else None
 
 
 def _process_date_decoupled(
@@ -530,6 +683,12 @@ def _process_date_decoupled(
             targets_by_pair.setdefault((key, contest), (key, base.queue._display_lottery(data.get("loteria")), contest))
         except Exception:
             continue
+    for (slug, contest, result_date), result in list(history_values.items()):
+        if result_date == date:
+            display = _DISPLAY_BY_SLUG[slug]
+            key = base.queue._lottery_key(display)
+            if base.caixa_fallback._slug(key, display) == slug:
+                targets_by_pair.setdefault((key, contest), (key, display, contest))
     targets = list(targets_by_pair.values())
     if not targets:
         base.queue._log(f"V47 {date}: calendário e fonte sem concursos identificados; sem encerrar pendência.")
@@ -542,18 +701,39 @@ def _process_date_decoupled(
     daily_index = base.queue._ensure_column(worksheet, headers, daily_column)
     rows, missing_rows = _all_result_rows(values, headers, date, targets)
     official_cache = {}
+    changed = False
     f = base.caixa_fallback
     existing = {(base.queue._lottery_key(d.get("loteria")), base.cal._contest_key(d.get("concurso"))): n for n,d in rows}
+    from concurrent.futures import ThreadPoolExecutor
+    needs_caixa = [(key, display, str(contest), date) for key, display, contest in targets
+        if not config.dry_run and (is_today or date == (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y"))
+        and (not _history_result(history_values, key, display, str(contest), date)
+             or _history_result(history_values, key, display, str(contest), date)["rank"] != 0)]
+    if needs_caixa:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for request, official in zip(needs_caixa, pool.map(lambda t: _fetch_exact_caixa(*t), needs_caixa)):
+                if official:
+                    key, display, contest, result_date = request
+                    history_values[(f._slug(key, display), contest, result_date)] = official
+    needs_lotogestao = []
+    for key, display, contest in targets:
+        slug = f._slug(key, display)
+        current = _history_result(history_values, key, display, str(contest), date)
+        if not config.dry_run and (is_today or date == (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y")) and slug and (current is None or current["rank"] > 1):
+            # Super Sete: NúmeroMania precede LotoGestão, conforme regra aprovada.
+            needs_lotogestao.append((slug, str(contest), date))
+    if needs_lotogestao:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for request, result in zip(needs_lotogestao, pool.map(lambda t: _fetch_lotogestao(*t), needs_lotogestao)):
+                if result and (request not in history_values or result["rank"] < history_values[request]["rank"]):
+                    history_values[request] = result
     for key, display, contest in targets:
         pair = (key, str(contest))
         if config.dry_run:
             continue
-        official = _history_result(api_spreadsheet, history_values, key, display, str(contest), date)
+        official = _history_result(history_values, key, display, str(contest), date)
         if official is None:
-            try:
-                official = f.fetch_official_result(key, display, contest)
-            except Exception as exc:
-                base.queue._log(f"V45 aguardando fonte oficial {display} {contest}: {type(exc).__name__}")
+            base.queue._log(f"V50 aguardando resultado validado {display} {contest} {date}")
         if not official or official.get("data") != date or not official.get("numeros"):
             continue
         official_cache[pair] = official
@@ -570,53 +750,49 @@ def _process_date_decoupled(
             new_row = [""] * len(headers)
             new_row[il], new_row[ic], new_row[idate], new_row[inu] = display, str(contest), date, official["numeros"]
             worksheet.append_row(new_row, value_input_option="RAW")
-    if not config.dry_run:
+            changed = True
+    if changed:
         values = worksheet.get_all_values()
         headers = list(values[0])
         rows, missing_rows = _all_result_rows(values, headers, date, targets)
 
-    active_live = []
-    completed_live = []
-    if is_today and not config.dry_run:
-        try:
-            active_live, completed_live = _existing_live_state(date, cofre_get, cofre_cache)
-            now = base.queue._now_in_timezone(config.timezone)
-            if not active_live and not completed_live:
-                live_urls = base.live.ensure_daily_lives(
+    def prepare_live():
+        active_live = []
+        completed_live = []
+        if is_today and not config.dry_run:
+            try:
+                active_live, completed_live = _existing_live_state(date, cofre_get, cofre_cache)
+                now = base.queue._now_in_timezone(config.timezone)
+                if not active_live and not completed_live:
+                    live_urls = base.live.ensure_daily_lives(
+                        date,
+                        targets,
+                        cofre_get,
+                        cofre_cache,
+                        timezone=config.timezone,
+                        prize_highlight=prize_highlight,
+                    )
+                    active_live = live_urls
+                live_url = (active_live or completed_live or [""])[0]
+                base._upsert_alert_status(
+                    api_spreadsheet,
                     date,
-                    targets,
-                    cofre_get,
-                    cofre_cache,
-                    timezone=config.timezone,
-                    prize_highlight=prize_highlight,
+                    live_url,
+                    "LIVE_AGENDADA | aguardando resultados" if active_live else "SEM_LIVE_ATIVA",
+                    config.timezone,
                 )
-                active_live = live_urls
-            live_url = (active_live or completed_live or [""])[0]
-            base._upsert_alert_status(
-                api_spreadsheet,
-                date,
-                live_url,
-                "LIVE_AGENDADA | aguardando resultados" if active_live else "SEM_LIVE_ATIVA",
-                config.timezone,
-            )
-            base.queue._log(f"{date}: Live/chamada independente preparada: {live_url}")
-        except Exception as error:
-            base._upsert_alert_status(
-                api_spreadsheet,
-                date,
-                "",
-                f"ERRO_CHAMADA_NAO_BLOQUEANTE: {type(error).__name__}: {error}"[:4500],
-                config.timezone,
-            )
-            base.queue._log(f"{date}: chamada falhou, mas o fluxo de resultados continuará: {error}")
+                base.queue._log(f"{date}: Live/chamada independente preparada: {live_url}")
+            except Exception as error:
+                base.queue._log(f"{date}: chamada falhou, mas o fluxo de resultados continuará: {error}")
+        # V41: a chamada ao vivo não depende da apuração.
+        if not config.dry_run and is_today and base.queue._now_in_timezone(config.timezone).hour >= _scheduled_hour():
+            try:
+                _transmit_narrated_call(date, targets, prize_highlight, cofre_get, cofre_cache)
+            except Exception as exc:
+                base.queue._log(f"V41 transmissão pendente {date}: {type(exc).__name__}")
 
-    # V41: a chamada ao vivo não depende da apuração.
-    if not config.dry_run and (not is_today or base.queue._now_in_timezone(config.timezone).hour >= _scheduled_hour()):
-        try:
-            _transmit_narrated_call(date, targets, prize_highlight, cofre_get, cofre_cache)
-        except Exception as exc:
-            base.queue._log(f"V41 transmissão pendente {date}: {type(exc).__name__}")
     if not rows:
+        prepare_live()
         if not config.dry_run:
             base._upsert_alert_status(api_spreadsheet, date, "", "PENDENTE_RESULTADOS_V45", config.timezone)
         base.queue._log(f"{date}: aguardando resultados: " + ", ".join(missing_rows))
@@ -629,15 +805,18 @@ def _process_date_decoupled(
         contest = base.cal._contest_key(data.get("concurso"))
         display = next((d for k, d, c in targets if k == key and str(c) == contest), str(data.get("loteria")))
         if config.dry_run:
-            verified.append(row)
+            if data.get('numeros'):
+                verified.append(row)
             continue
         official = official_cache.get((key, contest))
         if official:
             # Render from the verified numbers, not a stale Blogger description.
             data = dict(data)
             data["numeros"] = official["numeros"]
+            data["fonte"] = official["fonte"]
             verified.append((row[0], data))
     if not verified:
+        prepare_live()
         if not config.dry_run:
             base._upsert_alert_status(api_spreadsheet, date, "", "PENDENTE_RESULTADOS_V45", config.timezone)
         return 0
@@ -646,6 +825,7 @@ def _process_date_decoupled(
     result = 0
     for row in verified:
         result += _publish_regular_results(date, [row], worksheet, daily_index, cofre_get, cofre_cache, config)
+    prepare_live()
     # Consolidado possui identificador próprio e nunca sobrescreve os individuais.
     # Com um único concurso, o vídeo individual já representa o dia inteiro.
     if complete:
@@ -668,8 +848,7 @@ def processar_resumo_por_calendario_api_v28() -> int:
     config = base.queue.carregar_config()
     client = base.queue._google_client()
     cofre_cache, cofre_get = base.queue._load_cofre(client, config)
-    if not config.dry_run:
-        _repair_recent_descriptions(cofre_get, cofre_cache)
+    # A auditoria de descrições antigas não deve preceder a fila atual.
 
     main_spreadsheet = client.open_by_key(config.google_sheet_id)
     worksheet = main_spreadsheet.worksheet(config.sheet_tab)
@@ -682,17 +861,39 @@ def processar_resumo_por_calendario_api_v28() -> int:
     api_history_tab = os.getenv("YOUTUBE_API_HISTORY_CONFIG_TAB", base.cal.API_HISTORY_CONFIG_TAB_DEFAULT).strip()
     api_spreadsheet = client.open_by_key(api_sheet_id)
     calendar_values = api_spreadsheet.worksheet(api_calendar_tab).get_all_values()
-    history_values = api_spreadsheet.worksheet(api_history_tab).get_all_values()
+    # O histórico é lido em lote após definir as datas de recuperação.
 
     today = base.cal._today(config.timezone)
     pending = _pending_dates_recent_only(api_spreadsheet, today)
     yesterday = (base._date_obj(today) - timedelta(days=1)).strftime("%d/%m/%Y")
-    recovery_dates = {(base._date_obj(today) - timedelta(days=n)).strftime("%d/%m/%Y") for n in range(1, 8)}
-    previous_dates = sorted({d for d in pending if d != today} | recovery_dates, key=base._date_obj, reverse=True)
+    recovery_days = max(1, min(7, int(os.getenv('YOUTUBE_RECOVERY_DAYS', '7'))))
+    recovery_dates = {(base._date_obj(today) - timedelta(days=n)).strftime("%d/%m/%Y") for n in range(1, recovery_days+1)}
+    previous_dates = sorted({d for d in pending if d in recovery_dates} | recovery_dates, key=base._date_obj, reverse=True)
 
+    dates = [today] + previous_dates
+    try:
+        history_values = _history_snapshot(api_spreadsheet, dates)
+    except Exception as exc:
+        base.queue._log(f'V50 histórico em lote indisponível: {type(exc).__name__}; consultar CAIXA diretamente')
+        history_values = {}
+    if not config.dry_run:
+        for item in _latest_caixa_snapshot(today, dates):
+            entry = (item['loteria'], item['concurso'], item['data'])
+            history_values[entry] = item
+        from concurrent.futures import ThreadPoolExecutor
+        missing = [slug for slug in _DISPLAY_BY_SLUG if not any(
+            k[0] == slug and k[2] == today and v["rank"] <= 1 for k,v in history_values.items())]
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for item in pool.map(_fetch_lotogestao, missing):
+                if item and item["data"] in dates:
+                    slug = base.caixa_fallback._slug("", item["loteria"])
+                    entry = (slug, item["concurso"], item["data"])
+                    if entry not in history_values or item["rank"] < history_values[entry]["rank"]:
+                        history_values[entry] = item
+    # O histórico pode ter dados de contingência. O resultado da CAIXA ganha prioridade.
     published = 0
     errors = []
-    for date in [today] + previous_dates:
+    for date in dates:
         try:
             published += _process_date_decoupled(
                 date, today=today, config=config, worksheet=worksheet,
