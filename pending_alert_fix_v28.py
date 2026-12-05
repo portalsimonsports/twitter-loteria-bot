@@ -904,6 +904,8 @@ def processar_resumo_por_calendario_api_v28() -> int:
         except Exception as exc:
             errors.append(date)
             base.queue._log(f"V47 falha em {date}: {type(exc).__name__}: {exc}")
+    if getattr(_publish_regular_results, "upload_limited", False):
+        errors.append("YouTube recusou novos envios (uploadLimitExceeded/quotaExceeded); pendências preservadas")
     if errors:
-        raise RuntimeError("V47 datas com falha: " + ", ".join(errors))
+        raise RuntimeError("V51 publicação incompleta: " + ", ".join(errors))
     return published
