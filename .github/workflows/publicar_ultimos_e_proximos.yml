@@ -36,7 +36,10 @@ on:
       - requirements.txt
       - .github/workflows/publicar_ultimos_e_proximos.yml
   schedule:
-    - cron: "7 * * * *"
+    # UTC: 17h–23h59 de Brasília, verificação a cada 5 min.
+    - cron: "2-57/5 20-23,0-2 * * *"
+    # Fora da janela de sorteios, recuperação horária.
+    - cron: "7 3-19 * * *"
   workflow_dispatch:
     inputs:
       modo:
@@ -58,7 +61,7 @@ jobs:
     timeout-minutes: 360
     concurrency:
       group: youtube-loterias-publicacao-diaria
-      cancel-in-progress: ${{ github.event_name == 'push' }}
+      cancel-in-progress: false
 
     steps:
       - uses: actions/checkout@v4
@@ -95,6 +98,8 @@ jobs:
           YOUTUBE_API_CALENDAR_SHEET_ID: ${{ vars.YOUTUBE_API_CALENDAR_SHEET_ID || '1gHenJLO5Qr23wWLgmRUXHldaDsUdKcICeFR1Ee621X8' }}
           YOUTUBE_API_CALENDAR_TAB: ${{ vars.YOUTUBE_API_CALENDAR_TAB || 'API_CALENDARIO_LOTERIAS' }}
           YOUTUBE_API_HISTORY_CONFIG_TAB: ${{ vars.YOUTUBE_API_HISTORY_CONFIG_TAB || 'CONFIG_HISTORICO_CAIXA' }}
+          YOUTUBE_CAIXA_PROXY_URL: ${{ vars.YOUTUBE_CAIXA_PROXY_URL || 'https://caixa-loterias-proxy.portalsimonsports.workers.dev/api' }}
+          YOUTUBE_RECOVERY_DAYS: ${{ github.event_name == 'schedule' && github.event.schedule == '2-57/5 20-23,0-2 * * *' && '1' || '7' }}
           YOUTUBE_DAILY_LIVE_SCHEDULE_HOUR: ${{ vars.YOUTUBE_DAILY_LIVE_SCHEDULE_HOUR || '21' }}
           YOUTUBE_FORCE_SHORT_SINGLE_LOTTERY: ${{ vars.YOUTUBE_FORCE_SHORT_SINGLE_LOTTERY || 'false' }}
           MAX_VIDEOS_RODADA: "1"
