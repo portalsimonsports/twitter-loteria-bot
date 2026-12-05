@@ -45,29 +45,8 @@ def game_speech(game: LotecaGame) -> str:
 
 
 def _intro_scene(data: Dict[str, Any], size: Tuple[int, int]) -> Image.Image:
-    image = _BASE_INTRO_SCENE(data, size).convert("RGBA")
-    draw = ImageDraw.Draw(image, "RGBA")
-    width, height = size
-    horizontal = width > height
-    center = width // 2
-    scale = base._scale(size)
-    y = 825 if horizontal else 1140
-
-    draw.rounded_rectangle(
-        (center - 610 * scale, y - 58 * scale, center + 610 * scale, y + 58 * scale),
-        radius=28 * scale,
-        fill=(0, 18, 42, 235),
-        outline=(160, 230, 255, 175),
-        width=max(2, round(3 * scale)),
-    )
-    draw.text(
-        (center, y),
-        "COLUNA 1: MANDANTE  •  EMPATE  •  COLUNA 2: VISITANTE",
-        font=base._font(round((29 if horizontal else 25) * scale), True),
-        fill="white",
-        anchor="mm",
-    )
-    return image.convert("RGB")
+    from approved_result_cards_v53 import result_card
+    return result_card(data, size)
 
 
 def _game_scene(data: Dict[str, Any], game: LotecaGame, size: Tuple[int, int]) -> Image.Image:
@@ -134,29 +113,8 @@ def _summary_scene(
 
 
 def _poster_scene(data: Dict[str, Any], games: Sequence[LotecaGame]) -> Image.Image:
-    image = _BASE_POSTER_SCENE(data, games).convert("RGBA")
-    draw = ImageDraw.Draw(image, "RGBA")
-
-    for index, game in enumerate(games[:14]):
-        column = 0 if index < 7 else 1
-        row = index if index < 7 else index - 7
-        left = 65 + column * 930
-        right = left + 860
-        y = 305 + row * 92
-        draw.rounded_rectangle(
-            (left, y - 31, right, y + 38),
-            radius=18,
-            fill=(2, 30, 65, 255),
-            outline=(130, 217, 255, 120),
-            width=2,
-        )
-        line = (
-            f"{game.index:02d}. {base._team(game.home)}  {game.home_score} x {game.away_score}  "
-            f"{base._team(game.away)}  —  {result_label(game)}"
-        )
-        font = base._fit_font(draw, line, right - left - 36, 23, 14)
-        draw.text(((left + right) / 2, y + 3), line, font=font, fill="white", anchor="mm")
-    return image.convert("RGB")
+    from approved_result_cards_v53 import result_card
+    return result_card(data, (1920, 1080))
 
 
 def _full_segments(
