@@ -10,7 +10,8 @@ from typing import Any, Dict, List, Optional
 from gerador_pacote_v10 import gerar_pacote
 from lottery_result_v18 import parse_lottery_result, team_name_without_code
 from youtube_auth import get_access_token
-from youtube_upload import build_watch_url, upload_video
+from youtube_upload import build_watch_url, upload_video, upload_thumbnail
+from pathlib import Path
 
 
 BRAND_LINE = "SimonSports — Simplesmente o Melhor"
@@ -241,6 +242,9 @@ def publicar_video_em_multicanais(
             _log("DRY_RUN: pulando geração real do pacote V18.")
         else:
             pacote = gerar_pacote(dados_video)
+            from approved_result_cards_v53 import result_card
+            thumbnail = str(Path(pacote['completo']).with_suffix('.jpg'))
+            result_card(dados_video, (1280, 720)).save(thumbnail, 'JPEG', quality=92, optimize=True)
     except Exception as error:
         _log("Erro ao gerar pacote de vídeos:", error)
         return {
@@ -282,6 +286,11 @@ def publicar_video_em_multicanais(
                     category_id=category_id, privacy_status=privacy,
                 )
                 full_url = build_watch_url(full_id)
+                try:
+                    upload_thumbnail(access_token, full_id, thumbnail)
+                    _log(f"[{account}] Capa V53 aplicada.")
+                except Exception as thumbnail_error:
+                    _log(f"[{account}] Falha ao aplicar capa V53: {thumbnail_error}")
                 _log(f"[{account}] Vídeo completo publicado → {full_url}")
                 short_id = upload_video(
                     access_token=access_token, video_path=pacote["short"],
