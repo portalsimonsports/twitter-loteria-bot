@@ -11653,5 +11653,50 @@
     "Caption": "Lotofácil 3846 • Data: 04/12/2026 • Números: 01, 02, 06, 08, 10, 11, 12, 15, 16, 17, 20, 21, 22, 23, 24\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
     "TelegramC1": "",
     "TelegramC2": ""
+  },
+  {
+    "id": "dupla-sena-3040",
+    "Tipo": "VIDEO",
+    "Produto": "Dupla Sena 3040",
+    "Loteria": "Dupla Sena",
+    "Concurso": "3040",
+    "Data": "04/12/2026",
+    "Numeros": "01, 07, 28, 32, 40, 43, 08, 14, 31, 37, 42, 50",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/dupla-sena.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/dupla-sena.jpg",
+    "Caption": "Dupla Sena 3040 • Data: 04/12/2026 • Números: 01, 07, 28, 32, 40, 43, 08, 14, 31, 37, 42, 50\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
+  },
+  {
+    "id": "super-sete-930",
+    "Tipo": "VIDEO",
+    "Produto": "Super Sete 930",
+    "Loteria": "Super Sete",
+    "Concurso": "930",
+    "Data": "04/12/2026",
+    "Numeros": "04, 00, 05, 00, 04, 04, 02",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/super-sete.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/super-sete.jpg",
+    "Caption": "Super Sete 930 • Data: 04/12/2026 • Números: 04, 00, 05, 00, 04, 04, 02\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
+  },
+  {
+    "id": "lotomania-3007",
+    "Tipo": "VIDEO",
+    "Produto": "Lotomania 3007",
+    "Loteria": "Lotomania",
+    "Concurso": "3007",
+    "Data": "04/12/2026",
+    "Numeros": "02, 07, 10, 12, 16, 22, 29, 38, 40, 54, 58, 61, 67, 78, 80, 88, 90, 93, 95, 99",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/lotomania.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/lotomania.jpg",
+    "Caption": "Lotomania 3007 • Data: 04/12/2026 • Números: 02, 07, 10, 12, 16, 22, 29, 38, 40, 54, 58, 61, 67, 78, 80, 88, 90, 93, 95, 99\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
   }
 ]
