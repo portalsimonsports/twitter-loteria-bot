@@ -11743,5 +11743,50 @@
     "Caption": "Mega-Sena 3095 • Data: 06/12/2026 • Números: 33, 36, 44, 46, 47, 60\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
     "TelegramC1": "",
     "TelegramC2": ""
+  },
+  {
+    "id": "quina-7181",
+    "Tipo": "VIDEO",
+    "Produto": "Quina 7181",
+    "Loteria": "Quina",
+    "Concurso": "7181",
+    "Data": "08/12/2026",
+    "Numeros": "19, 49, 61, 63, 76",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/quina.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/quina.jpg",
+    "Caption": "Quina 7181 • Data: 08/12/2026 • Números: 19, 49, 61, 63, 76\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
+  },
+  {
+    "id": "lotofácil-3849",
+    "Tipo": "VIDEO",
+    "Produto": "Lotofácil 3849",
+    "Loteria": "Lotofácil",
+    "Concurso": "3849",
+    "Data": "08/12/2026",
+    "Numeros": "01, 02, 05, 08, 10, 11, 12, 14, 15, 16, 18, 19, 20, 21, 23",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/lotofacil.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/lotofacil.jpg",
+    "Caption": "Lotofácil 3849 • Data: 08/12/2026 • Números: 01, 02, 05, 08, 10, 11, 12, 14, 15, 16, 18, 19, 20, 21, 23\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
+  },
+  {
+    "id": "mega-sena-3096",
+    "Tipo": "VIDEO",
+    "Produto": "Mega-Sena 3096",
+    "Loteria": "Mega-Sena",
+    "Concurso": "3096",
+    "Data": "08/12/2026",
+    "Numeros": "28, 30, 36, 44, 53, 59",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/mega-sena.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/mega-sena.jpg",
+    "Caption": "Mega-Sena 3096 • Data: 08/12/2026 • Números: 28, 30, 36, 44, 53, 59\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
   }
 ]
