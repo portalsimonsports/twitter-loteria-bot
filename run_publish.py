@@ -14,6 +14,7 @@ A deduplicação não depende mais apenas da coluna de status da aba de origem:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import time
 from typing import List
@@ -89,14 +90,14 @@ def _tg_fields(row):
 
 def _tg_existing_keys(ledger):
     values = ledger.get_all_values()
-    keys = set()
+    keys = {}
     for r in values[1:]:
         if not r:
             continue
         key = bot._strip_invisible(r[0] if len(r) > 0 else "")
         status = bot._strip_invisible(r[4] if len(r) > 4 else "").upper()
         if key and status in {"EM_PUBLICACAO", "PUBLICADO", "DUPLICADO"}:
-            keys.add(key)
+            keys[key] = status
     return keys
 
 
@@ -137,7 +138,10 @@ def _publicar_telegram_com_ledger(source_ws, candidates):
             bot._log(
                 f"[TELEGRAM][DEDUP] SKIP já registrado: {loteria} concurso {concurso} | {url}"
             )
-            _tg_mark_source_duplicate(source_ws, rownum)
+            if existing[key] in {"PUBLICADO", "DUPLICADO"}:
+                _tg_mark_source_duplicate(source_ws, rownum)
+            else:
+                print(f"::warning title=Telegram requer conciliação::{loteria} concurso {concurso}; envio anterior incerto", flush=True)
             continue
 
         # Claim persistente ANTES do envio.
@@ -148,13 +152,14 @@ def _publicar_telegram_com_ledger(source_ws, candidates):
             [key, loteria, concurso, url, "EM_PUBLICACAO", bot._ts_br(), str(rownum)],
             value_input_option="RAW",
         )
-        existing.add(key)
+        existing[key] = "EM_PUBLICACAO"
 
         try:
             qtd = bot.publicar_em_telegram(source_ws, [(rownum, row)])
             if qtd > 0:
                 ledger.update_cell(row_ledger, 5, "PUBLICADO")
                 ledger.update_cell(row_ledger, 6, bot._ts_br())
+                existing[key] = "PUBLICADO"
                 publicados += qtd
                 bot._log(
                     f"[TELEGRAM][DEDUP] PUBLICADO e gravado: {loteria} concurso {concurso}"
@@ -162,7 +167,7 @@ def _publicar_telegram_com_ledger(source_ws, candidates):
             else:
                 # Não houve publicação: remove o claim para permitir tentativa futura.
                 ledger.delete_rows(row_ledger)
-                existing.discard(key)
+                existing.pop(key, None)
                 bot._log(
                     f"[TELEGRAM][DEDUP] Sem envio; claim removido: {loteria} concurso {concurso}"
                 )
@@ -182,6 +187,7 @@ def main() -> None:
     bot._log("Start seguro", f"Origem={bot.BOT_ORIGEM} | DRY_RUN={bot.DRY_RUN}")
     keepalive_thread = bot.iniciar_keepalive() if bot.ENABLE_KEEPALIVE else None
     x_warning = ""
+    report = {}
 
     try:
         bot._cofre_load()
@@ -193,6 +199,7 @@ def main() -> None:
         if "X" in networks:
             try:
                 x_result = publicar_x_automatico(ws)
+                report["X"] = {"status": "AVISO" if x_result.circuit_opened else "PROCESSADO"}
                 if x_result.circuit_opened and (
                     "401" in x_result.circuit_reason or "403" in x_result.circuit_reason
                 ):
@@ -203,6 +210,7 @@ def main() -> None:
                 # O X é uma rede independente. Falha nele não pode impedir Telegram,
                 # Facebook, Discord e Pinterest de serem processados nem deixar a
                 # automação inteira vermelha a cada 10 minutos.
+                report["X"] = {"status": "ERRO"}
                 x_warning = str(exc)
                 bot._log(f"[X-SEGURO][AVISO] {exc}")
                 print(f"::warning title=Falha isolada no publicador do X::{exc}", flush=True)
@@ -225,12 +233,31 @@ def main() -> None:
 
             candidates = bot.coleta_candidatos_para(ws, network)
             if not candidates:
+                report[network] = {"status": "SEM_CANDIDATAS"}
                 bot._log(f"[{network}] Nenhuma candidata.")
                 continue
             if not bot._has_creds_for(network):
+                report[network] = {"status": "SEM_CREDENCIAIS"}
+                print(f"::warning title=Credenciais ausentes::{network}", flush=True)
                 bot._log(f"[{network}] Sem credenciais no Cofre. Pulando.")
                 continue
-            publisher(ws, candidates)
+            try:
+                count = publisher(ws, candidates)
+                report[network] = {"status": "PROCESSADO" if count else "SEM_ENVIO_CONFIRMADO", "candidatas": len(candidates), "publicados": count}
+                if not count and not bot.DRY_RUN:
+                    print(f"::warning title=Sem envio confirmado::{network}", flush=True)
+            except Exception as exc:
+                report[network] = {"status": "ERRO", "candidatas": len(candidates)}
+                bot._log(f"[{network}] Falha isolada: {type(exc).__name__}")
+                print(f"::warning title=Falha isolada::{network}", flush=True)
+
+        summary = os.getenv("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as out:
+                out.write("## Publicação por rede\n\n| Rede | Estado | Candidatas | Publicados |\n|---|---|---:|---:|\n")
+                for network, info in report.items():
+                    out.write(f"| {network} | {info['status']} | {info.get('candidatas', '-')} | {info.get('publicados', '-')} |\n")
+        bot._log("RELATORIO_REDES", json.dumps(report, ensure_ascii=False))
 
         if x_warning:
             bot._log("Concluído com aviso isolado do X; demais redes preservadas.")
