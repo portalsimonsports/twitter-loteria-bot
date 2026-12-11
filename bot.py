@@ -988,6 +988,12 @@ def publicar_em_pinterest(ws, candidatos):
         except Exception as e:
             _log(f"[Pinterest] erro: {e}")
             ok=False
+            response = getattr(e, "response", None)
+            status = getattr(response, "status_code", None)
+            if status in (401, 403, 429):
+                _log(f"[Pinterest][AVISO] HTTP {status}: rodada interrompida; pendências preservadas.")
+                print(f"::warning title=Pinterest temporariamente interrompido::HTTP {status}", flush=True)
+                break
 
         if ok and not DRY_RUN:
             marcar_publicado(ws, rownum, "PINTEREST")
