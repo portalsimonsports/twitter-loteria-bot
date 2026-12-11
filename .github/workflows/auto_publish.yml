@@ -2,6 +2,8 @@ name: Publicação Automática de Loterias
 
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [resultado_loteria_disponivel]
   schedule:
     - cron: "*/30 * * * *"  # a cada 30 min (UTC)
 
@@ -23,7 +25,7 @@ jobs:
       - name: Checkout do repositório
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: true
 
       # =========================
@@ -35,7 +37,7 @@ jobs:
           echo "Arquivos no repo:" && ls -la
           echo "Subpastas:" && find . -maxdepth 2 -type d -print | sort
           echo "Existe data/to_publish.json?"
-          test -f data/to_publish.json && cat data/to_publish.json || echo "NÃO ENCONTRADO"
+          test -f data/to_publish.json && echo "Fila presente" || echo "NÃO ENCONTRADO"
 
       # =========================
       # GARANTIR output/ no repo
@@ -111,7 +113,7 @@ jobs:
       - name: Instalar dependências
         run: |
           python -m pip install --upgrade pip setuptools wheel
-          pip install --no-cache-dir -r requirements.txt
+          pip install -r requirements.txt
 
       - name: Validar sintaxe dos publicadores
         run: |
