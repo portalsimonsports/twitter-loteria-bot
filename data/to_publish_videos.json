@@ -11788,5 +11788,35 @@
     "Caption": "Mega-Sena 3096 • Data: 08/12/2026 • Números: 28, 30, 36, 44, 53, 59\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
     "TelegramC1": "",
     "TelegramC2": ""
+  },
+  {
+    "id": "lotofácil-3853",
+    "Tipo": "VIDEO",
+    "Produto": "Lotofácil 3853",
+    "Loteria": "Lotofácil",
+    "Concurso": "3853",
+    "Data": "13/12/2026",
+    "Numeros": "01, 02, 04, 05, 07, 09, 11, 14, 16, 17, 18, 20, 21, 23, 24",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/lotofacil.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/lotofacil.jpg",
+    "Caption": "Lotofácil 3853 • Data: 13/12/2026 • Números: 01, 02, 04, 05, 07, 09, 11, 14, 16, 17, 18, 20, 21, 23, 24\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
+  },
+  {
+    "id": "quina-7185",
+    "Tipo": "VIDEO",
+    "Produto": "Quina 7185",
+    "Loteria": "Quina",
+    "Concurso": "7185",
+    "Data": "13/12/2026",
+    "Numeros": "13, 18, 66, 76, 78",
+    "URL": "",
+    "Logo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/logos/quina.png",
+    "ImagemFundo": "https://raw.githubusercontent.com/portalsimonsports/twitter-loteria-bot/main/assets/fundos/quina.jpg",
+    "Caption": "Quina 7185 • Data: 13/12/2026 • Números: 13, 18, 66, 76, 78\n\n#loterias #resultado #megasena #quina #lotofacil #lotomania #timemania #duplasena #diasorte #supersete #loteca #PortalSimonSports",
+    "TelegramC1": "",
+    "TelegramC2": ""
   }
 ]
