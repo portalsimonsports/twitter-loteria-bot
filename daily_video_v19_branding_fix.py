@@ -155,15 +155,16 @@ def _number_grid_branded(
     count = max(1, len(numbers))
     horizontal = width > size[1]
     if horizontal:
-        columns = 10 if count > 15 else 8 if count > 8 else count
+        columns = 5 if count > 7 else count
     else:
         columns = 5 if count > 10 else 4 if count > 6 else min(count, 3)
     rows = math.ceil(count / max(1, columns))
     usable_width = width - (180 if horizontal else 120)
     cell_width = usable_width / max(1, columns)
     cell_height = max(88, (bottom_y - top_y) / max(1, rows))
-    radius = min(54 if horizontal else 66, int(cell_width * 0.34), int(cell_height * 0.36))
-    number_font = base._font(max(24, int(radius * 0.78)), True)
+    # Ocupa a área disponível com dezenas legíveis também no celular.
+    radius = min(110 if horizontal else 66, int(cell_width * (0.42 if horizontal else 0.34)), int(cell_height * (0.42 if horizontal else 0.36)))
+    number_font = base._font(max(24, int(radius * (1.14 if horizontal else 0.78))), True)
 
     for index, number in enumerate(numbers):
         row = index // columns
