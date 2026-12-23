@@ -85,13 +85,13 @@ def result_card(data, size=(1280,720)):
         if not nums:return
         rows=(len(nums)+columns-1)//columns
         cellw=(x2-x1-38)/columns; cellh=(bottom-top)/rows
-        rad=int(min(cellw*.41,cellh*.40))
+        rad=int(min(cellw*(.41 if portrait else .46),cellh*(.40 if portrait else .44)))
         for n,value in enumerate(nums):
             row,col=divmod(n,columns); count=min(columns,len(nums)-row*columns)
             xx=cx+(col-(count-1)/2)*cellw; yy=top+(row+.5)*cellh
             draw.ellipse((xx-rad,yy-rad,xx+rad,yy+rad),fill=color,outline=GOLD,width=4)
             draw.ellipse((xx-rad+7,yy-rad+7,xx+rad-7,yy+rad-7),outline=WHITE,width=2)
-            label(draw,(xx,yy),str(value).zfill(2),rad*1.7,int(rad*.95))
+            label(draw,(xx,yy),str(value).zfill(2),rad*1.7,int(rad*(.95 if portrait else 1.20)))
     if parsed.loteca_games:
         label(draw,(cx,y1+36),"JOGO • PLACAR • RESULTADO",x2-x1-30,32,GOLD)
         step=(y2-y1-65)/len(parsed.loteca_games)
