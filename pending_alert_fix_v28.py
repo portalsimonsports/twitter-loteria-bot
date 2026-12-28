@@ -435,6 +435,8 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
                 q._log(f"[{account}] V39 normal={base.build_watch_url(normal)} short={base.build_watch_url(short) if short else 'não necessário'}")
         except Exception as exc:
             q._log(f"[{account}] V39 publicação independente pendente: {type(exc).__name__}: {exc}")
+            _publish_regular_results.failures = getattr(_publish_regular_results, "failures", []) + [
+                f"{date}/{account}: {type(exc).__name__}: {exc}"]
             if 'uploadLimitExceeded' in str(exc) or 'quotaExceeded' in str(exc):
                 _publish_regular_results.upload_limited = True
                 return 0
@@ -590,38 +592,71 @@ def _history_snapshot(api_spreadsheet, dates):
     return snapshot
 
 
+def _request_caixa_json(url):
+    """Duas bibliotecas HTTP, mesma URL oficial e mesma validação do resultado."""
+    import json
+    import requests
+    from urllib.request import Request, urlopen
+    headers = {"Accept": "application/json", "User-Agent": "PortalSimonSports/1.0"}
+    try:
+        response = requests.get(url, headers=headers, timeout=(4, 12))
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError) as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "rede/JSON")
+        base.queue._log(f"V54 consulta {url}: requests HTTP {status}; tentando urllib")
+    with urlopen(Request(url, headers=headers), timeout=16) as response:
+        return json.load(response)
+
+
 def _latest_caixa_snapshot(today, dates):
     """Consulta direta ao proxy CAIXA, independentemente do calendário desatualizado."""
-    import requests
     from concurrent.futures import ThreadPoolExecutor
     f = base.caixa_fallback
+    calendar_rows = {}
+    _latest_caixa_snapshot.calendar = []
     proxy = os.getenv("YOUTUBE_CAIXA_PROXY_URL", "https://caixa-loterias-proxy.portalsimonsports.workers.dev/api").rstrip("/")
     def fetch(slug):
         for root in (f.BASE_URL, proxy):
             try:
-                response = requests.get(f"{root}/{slug}", headers={"Accept":"application/json","User-Agent":"Mozilla/5.0"}, timeout=(4, 8))
-                response.raise_for_status()
-                payload = response.json()
+                payload = _request_caixa_json(f"{root}/{slug}")
                 if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
                     payload = payload["data"]
                 contest = str(payload.get("numero") or "")
                 date = str(payload.get("dataApuracao") or "")
-                if date not in dates or not contest.isdigit():
+                if not contest.isdigit():
                     continue
-                result = _validated_result(payload, slug, slug, contest, date, f"{root}/{slug}/{contest}")
+                result = _validated_result(payload, slug, _DISPLAY_BY_SLUG[slug], contest, date, f"{root}/{slug}/{contest}")
+                if result:
+                    # Mesmo antes do sorteio de hoje, a resposta de ontem informa
+                    # concurso/data seguintes. Não descartar essa agenda junto do resultado.
+                    nxt = str(payload.get("numeroConcursoProximo") or "")
+                    nxt_date = str(payload.get("dataProximoConcurso") or "")
+                    if (nxt.isdigit() and int(nxt) > int(contest)
+                            and base._date_obj(nxt_date)
+                            and base._date_obj(nxt_date) >= base._date_obj(today)):
+                        calendar_rows[slug] = [_DISPLAY_BY_SLUG[slug], contest, date,
+                            nxt, nxt_date, "PROGRAMADO", today]
+                if date not in dates:
+                    continue
                 if result and date == today:
                     return result
                 if result:
                     previous = result
             except Exception as exc:
-                base.queue._log(f"V50 {slug} {root}: {type(exc).__name__}")
+                base.queue._log(f"V54 {slug} {root}: {type(exc).__name__}: {exc}")
         return locals().get("previous")
     with ThreadPoolExecutor(max_workers=5) as pool:
-        return [result for result in pool.map(fetch, sorted(set(f.SLUGS.values()))) if result]
+        results = [result for result in pool.map(fetch, sorted(set(f.SLUGS.values()))) if result]
+    _latest_caixa_snapshot.calendar = [
+        ["loteria", "ultimoConcurso", "dataUltimoConcurso", "proximoConcurso",
+         "dataProximoConcurso", "statusCalendario", "atualizadoEm"],
+        *[calendar_rows[slug] for slug in sorted(calendar_rows)],
+    ]
+    return results
 
 
 def _fetch_exact_caixa(key, display, contest, date):
-    import requests
     f = base.caixa_fallback
     slug = "loteca" if key == "loteca" else f._slug(key, display)
     if not slug:
@@ -630,16 +665,14 @@ def _fetch_exact_caixa(key, display, contest, date):
     for root in (f.BASE_URL, proxy):
         url = f"{root}/{slug}/{contest}"
         try:
-            response = requests.get(url, headers={"Accept":"application/json","User-Agent":"Mozilla/5.0"}, timeout=(4, 8))
-            response.raise_for_status()
-            payload = response.json()
+            payload = _request_caixa_json(url)
             if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
                 payload = payload["data"]
             result = _validated_result(payload, slug, display, contest, date, url)
             if result:
                 return result
         except Exception as exc:
-            base.queue._log(f"V50 CAIXA {display} {contest}: {type(exc).__name__}")
+            base.queue._log(f"V54 CAIXA {display} {contest}: {type(exc).__name__}: {exc}")
     return None
 
 
@@ -689,10 +722,11 @@ def _process_date_decoupled(
     history_values,
     cofre_get,
     cofre_cache,
+    current_cycle=False,
 ) -> int:
     """Live é somente chamada; resultados usam o publicador normal e independente."""
     is_today = date == today
-    if not is_today and not base.cal.recovery_day_confirmed(calendar_values, today, values, history_values):
+    if not is_today and not current_cycle and not base.cal.recovery_day_confirmed(calendar_values, today, values, history_values):
         return 0
     # V47: discover contests from both calendar and source rows; official
     # verification below remains mandatory before any result upload.
@@ -722,7 +756,9 @@ def _process_date_decoupled(
                 targets_by_pair.setdefault((key, contest), (key, display, contest))
     targets = list(targets_by_pair.values())
     if not targets:
-        base.queue._log(f"V47 {date}: calendário e fonte sem concursos identificados; sem encerrar pendência.")
+        if is_today and not config.dry_run and not base.cal.recovery_day_confirmed(calendar_values, today, values, history_values):
+            raise RuntimeError(f"V54 {date}: calendário sem concursos e sem confirmação de dia livre; descoberta indisponível")
+        base.queue._log(f"V54 {date}: nenhum concurso identificado; pendências preservadas.")
         return 0
 
     prize_highlight = base.cal.largest_prize_for_date(calendar_values, date, targets) if is_today else {}
@@ -898,6 +934,7 @@ def processar_resumo_por_calendario_api_v28() -> int:
     base._pending_dates = _pending_dates_recent_only
 
     config = base.queue.carregar_config()
+    _publish_regular_results.failures = []
     client = base.queue._google_client()
     cofre_cache, cofre_get = base.queue._load_cofre(client, config)
     # A auditoria de descrições antigas não deve preceder a fila atual.
@@ -940,7 +977,12 @@ def processar_resumo_por_calendario_api_v28() -> int:
                 pass
     previous_dates = sorted({d for d in pending if base._date_obj(d) and base._date_obj(d) < base._date_obj(today)} | recovery_dates, key=base._date_obj, reverse=True)
     allow_recovery = base.cal.recovery_day_confirmed(calendar_values, today, values)
-    dates = [today] + (previous_dates if allow_recovery else [])
+    # A apuração/importação pode terminar depois da última execução noturna.
+    # A manhã seguinte conclui esse ciclo, sempre depois da tentativa do dia atual.
+    morning_catchup = base.queue._now_in_timezone(config.timezone).hour < 12
+    dates = [today] + ([yesterday] if morning_catchup else [])
+    if allow_recovery:
+        dates += [date for date in previous_dates if date not in dates]
     if not allow_recovery:
         base.queue._log("V52: prioridade exclusiva ao dia atual; calendário não confirma dia livre.")
 
@@ -953,6 +995,26 @@ def processar_resumo_por_calendario_api_v28() -> int:
         for item in _latest_caixa_snapshot(today, dates):
             entry = (item['loteria'], item['concurso'], item['data'])
             history_values[entry] = item
+        fresh_calendar = getattr(_latest_caixa_snapshot, "calendar", [])
+        if len(fresh_calendar) > 1:
+            # Agenda obtida agora tem precedência para as modalidades confirmadas.
+            # Preserva as demais linhas, incluindo Loteca e estimativas de prêmio.
+            headers = calendar_values[0] if calendar_values else fresh_calendar[0]
+            lottery_index = base.cal._header_index(headers, "loteria")
+            fresh_keys = {base.queue._lottery_key(row[0]) for row in fresh_calendar[1:]}
+            merged = [list(headers)]
+            for row in calendar_values[1:]:
+                key = base.queue._lottery_key(base.cal._cell(row, lottery_index))
+                if key not in fresh_keys:
+                    merged.append(row)
+            for fresh in fresh_calendar[1:]:
+                record = dict(zip(fresh_calendar[0], fresh))
+                key = base.queue._lottery_key(fresh[0])
+                previous = next((row for row in calendar_values[1:]
+                    if base.queue._lottery_key(base.cal._cell(row, lottery_index)) == key), [])
+                merged.append([record.get(name, base.cal._cell(previous, i)) for i, name in enumerate(headers)])
+            calendar_values = merged
+            base.queue._log(f"V54 agenda atualizada por {len(fresh_keys)} respostas validadas da CAIXA")
         from concurrent.futures import ThreadPoolExecutor
         missing = [slug for slug in _DISPLAY_BY_SLUG if not any(
             k[0] == slug and k[2] == today and v["rank"] <= 1 for k,v in history_values.items())]
@@ -975,6 +1037,7 @@ def processar_resumo_por_calendario_api_v28() -> int:
                 values=worksheet.get_all_values(), api_spreadsheet=api_spreadsheet,
                 calendar_values=calendar_values, history_values=history_values,
                 cofre_get=cofre_get, cofre_cache=cofre_cache,
+                current_cycle=morning_catchup and date == yesterday,
             )
         except Exception as exc:
             errors.append(date)
@@ -983,4 +1046,6 @@ def processar_resumo_por_calendario_api_v28() -> int:
         errors.append("YouTube recusou novos envios (uploadLimitExceeded/quotaExceeded); pendências preservadas")
     if errors:
         raise RuntimeError("V51 publicação incompleta: " + ", ".join(errors))
+    if getattr(_publish_regular_results, "failures", []):
+        raise RuntimeError("V54 falha de publicação: " + "; ".join(_publish_regular_results.failures))
     return published
