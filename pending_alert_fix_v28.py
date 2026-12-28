@@ -889,7 +889,7 @@ def _process_date_decoupled(
         return 0
     complete = len(verified) == len(targets) and not missing_rows
     if not is_today:
-        if not complete:
+        if not complete and not current_cycle:
             base.queue._log(f"V52 {date}: recuperação aguarda todos os resultados validados.")
             return 0
         from video_queue import _find_col
@@ -907,7 +907,14 @@ def _process_date_decoupled(
         result = _publish_regular_results(date, pending_rows, worksheet, daily_index, cofre_get, cofre_cache, config,
                                           consolidated=True, recovery=True)
         if result:
-            base._upsert_alert_status(api_spreadsheet, date, "", "FINALIZADO | V52 CONSOLIDADO NORMAL E SHORT", config.timezone)
+            if complete:
+                status = "FINALIZADO | V52 CONSOLIDADO NORMAL E SHORT"
+            else:
+                verified_pairs = {(base.queue._lottery_key(d.get("loteria")), str(d.get("concurso"))) for _, d in verified}
+                waiting = [f"{display} {contest}" for key, display, contest in targets
+                    if (key, str(contest)) not in verified_pairs]
+                status = "PENDENTE_RESULTADOS | V55 publicados apenas concursos completos; faltam: " + ", ".join(waiting)
+            base._upsert_alert_status(api_spreadsheet, date, "", status, config.timezone)
         return result
     # V44: cada concurso recebe normal + Short, independentemente dos demais.
     result = 0
