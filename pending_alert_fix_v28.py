@@ -279,6 +279,26 @@ def _repair_recent_descriptions(cofre_get, cofre_cache):
             base.queue._log(f"V46 revisão indisponível: {type(exc).__name__}")
 
 
+def _wait_for_video_confirmation(token, ids, privacy):
+    """Aguarda o processamento dos mesmos IDs, sem repetir uploads."""
+    import time
+    for delay in (0, 5, 10, 15, 20, 20):
+        if delay:
+            time.sleep(delay)
+        checked = base.live._request("GET", f"{base.live.API}/videos", token=token,
+            params={"part": "status,snippet", "id": ",".join(ids)})
+        for item in checked.get("items", []):
+            if item.get("status", {}).get("uploadStatus") in ("failed", "rejected", "deleted"):
+                raise RuntimeError(f"YouTube recusou o processamento do vídeo {item['id']}.")
+        confirmed = {item["id"] for item in checked.get("items", [])
+            if item.get("status", {}).get("uploadStatus") == "processed"
+            and item.get("status", {}).get("privacyStatus") == privacy
+            and RESULTS_URL in item.get("snippet", {}).get("description", "").splitlines()}
+        if set(ids).issubset(confirmed):
+            return True
+    return False
+
+
 def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofre_cache, config, *, consolidated=False, recovery=False):
     """V39: vídeo normal e Short têm identificadores independentes da transmissão."""
     q = base.queue
@@ -422,13 +442,7 @@ def _publish_regular_results(date, rows, worksheet, daily_index, cofre_get, cofr
                         except Exception as exc:
                             q._log(f"[{account}] V40 limpeza pendente: {type(exc).__name__}")
                 ids = [vid for vid in (normal, short) if vid]
-                checked = base.live._request("GET", f"{base.live.API}/videos", token=token,
-                    params={"part":"status,snippet","id":",".join(ids)})
-                confirmed = {v["id"] for v in checked.get("items", [])
-                    if v.get("status", {}).get("uploadStatus") == "processed"
-                    and v.get("status", {}).get("privacyStatus") == privacy
-                    and RESULTS_URL in v.get("snippet", {}).get("description", "").splitlines()}
-                if not set(ids).issubset(confirmed):
+                if not _wait_for_video_confirmation(token, ids, privacy):
                     q._log(f"V50 processamento ou descrição pendente: {ids}; sem marcar como publicado.")
                     continue
                 done.append((normal, short))
