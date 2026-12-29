@@ -1119,5 +1119,12 @@ def main():
         if ENABLE_KEEPALIVE and keepalive_thread:
             time.sleep(1)
 
+    # Web services must keep their HTTP process alive after a completed batch.
+    # Only wait after success: configuration failures still exit for Render to detect.
+    # GitHub Actions retains the existing one-shot behavior.
+    if os.getenv("RENDER", "").strip().lower() == "true" and keepalive_thread:
+        _log("Lote concluído; servidor HTTP ativo. Agenda externa preservada.")
+        keepalive_thread.join()
+
 if __name__=="__main__":
     main()
